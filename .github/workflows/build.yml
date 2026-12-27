@@ -1,1 +1,59 @@
+name: Build APK
 
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+
+      # Phones sometimes save it as "build (1).gradle" or "build.gradle.txt", so accept those too.
+      - name: Find build.gradle
+        run: |
+          if [ ! -f build.gradle ]; then
+            f="$(find . -maxdepth 1 -type f -name '*.gradle*' | head -n 1)"
+            if [ -z "$f" ]; then
+              echo "::error::Upload build.gradle to the main page of this repository first"
+              exit 1
+            fi
+            mv "$f" build.gradle
+          fi
+          echo "rootProject.name = 'LastServo'" > settings.gradle
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Get the Android SDK and Gradle
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null || true
+          "$sdk" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          curl -fsSL --retry 3 -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+
+      - name: Build
+        run: |
+          /tmp/gradle-8.13/bin/gradle assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx2g
+          cp build/outputs/apk/debug/*.apk LastServo.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: LastServo.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Put the APK on the Releases page
+        if: github.ref_name == github.event.repository.default_branch
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "test-${{ github.run_number }}" LastServo.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Last Servo test ${{ github.run_number }}" --notes "Test build"
